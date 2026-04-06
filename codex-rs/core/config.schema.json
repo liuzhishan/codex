@@ -292,6 +292,43 @@
         }
       ]
     },
+    "AutomationExecApprovalToml": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_prefixes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "AutomationToml": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_continue": {
+          "default": false,
+          "type": "boolean"
+        },
+        "compact_failure_recovery": {
+          "default": false,
+          "type": "boolean"
+        },
+        "exec_approval": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AutomationExecApprovalToml"
+            }
+          ],
+          "default": {
+            "allow_prefixes": []
+          }
+        }
+      },
+      "type": "object"
+    },
     "BundledSkillsConfig": {
       "additionalProperties": false,
       "properties": {
@@ -1960,6 +1997,21 @@
       ],
       "default": null,
       "description": "Machine-local realtime audio device preferences used by realtime voice."
+    },
+    "automation": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/AutomationToml"
+        }
+      ],
+      "default": {
+        "auto_continue": false,
+        "compact_failure_recovery": false,
+        "exec_approval": {
+          "allow_prefixes": []
+        }
+      },
+      "description": "Internal automation controls for unattended execution workflows."
     },
     "background_terminal_max_timeout": {
       "description": "Maximum poll window for background terminal output (`write_stdin`), in milliseconds. Default: `300000` (5 minutes).",

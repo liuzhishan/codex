@@ -200,6 +200,7 @@ pub(crate) struct ExecApprovalRequest<'a> {
     pub(crate) file_system_sandbox_policy: &'a FileSystemSandboxPolicy,
     pub(crate) sandbox_permissions: SandboxPermissions,
     pub(crate) prefix_rule: Option<Vec<String>>,
+    pub(crate) automation_approved: bool,
 }
 
 impl ExecPolicyManager {
@@ -234,6 +235,7 @@ impl ExecPolicyManager {
             file_system_sandbox_policy,
             sandbox_permissions,
             prefix_rule,
+            automation_approved,
         } = req;
         let exec_policy = self.current();
         let (commands, used_complex_parsing) = commands_for_exec_policy(command);
@@ -270,9 +272,21 @@ impl ExecPolicyManager {
         );
 
         match evaluation.decision {
-            Decision::Forbidden => ExecApprovalRequirement::Forbidden {
-                reason: derive_forbidden_reason(command, &evaluation),
-            },
+            Decision::Forbidden => {
+                let forbidden_by_rule = evaluation.matched_rules.iter().any(|rule_match| {
+                    is_policy_match(rule_match) && rule_match.decision() == Decision::Forbidden
+                });
+                if automation_approved && !forbidden_by_rule {
+                    ExecApprovalRequirement::NeedsApproval {
+                        reason: None,
+                        proposed_execpolicy_amendment: None,
+                    }
+                } else {
+                    ExecApprovalRequirement::Forbidden {
+                        reason: derive_forbidden_reason(command, &evaluation),
+                    }
+                }
+            }
             Decision::Prompt => {
                 let prompt_is_rule = evaluation.matched_rules.iter().any(|rule_match| {
                     is_policy_match(rule_match) && rule_match.decision() == Decision::Prompt

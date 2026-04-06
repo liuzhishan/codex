@@ -915,6 +915,7 @@ async fn mixed_rule_and_sandbox_prompt_prioritizes_rule_for_rejection_decision()
             file_system_sandbox_policy: &read_only_file_system_sandbox_policy(),
             sandbox_permissions: SandboxPermissions::RequireEscalated,
             prefix_rule: None,
+            automation_approved: false,
         })
         .await;
 
@@ -952,6 +953,7 @@ async fn mixed_rule_and_sandbox_prompt_rejects_when_granular_rules_are_disabled(
             file_system_sandbox_policy: &read_only_file_system_sandbox_policy(),
             sandbox_permissions: SandboxPermissions::RequireEscalated,
             prefix_rule: None,
+            automation_approved: false,
         })
         .await;
 
@@ -976,6 +978,7 @@ async fn exec_approval_requirement_falls_back_to_heuristics() {
             file_system_sandbox_policy: &read_only_file_system_sandbox_policy(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
+            automation_approved: false,
         })
         .await;
 
@@ -1001,6 +1004,7 @@ async fn empty_bash_lc_script_falls_back_to_original_command() {
             file_system_sandbox_policy: &read_only_file_system_sandbox_policy(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
+            automation_approved: false,
         })
         .await;
 
@@ -1030,6 +1034,7 @@ async fn whitespace_bash_lc_script_falls_back_to_original_command() {
             file_system_sandbox_policy: &read_only_file_system_sandbox_policy(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
+            automation_approved: false,
         })
         .await;
 
@@ -1059,6 +1064,7 @@ async fn request_rule_uses_prefix_rule() {
             file_system_sandbox_policy: &read_only_file_system_sandbox_policy(),
             sandbox_permissions: SandboxPermissions::RequireEscalated,
             prefix_rule: Some(vec!["cargo".to_string(), "install".to_string()]),
+            automation_approved: false,
         })
         .await;
 
@@ -1091,6 +1097,7 @@ async fn request_rule_falls_back_when_prefix_rule_does_not_approve_all_commands(
             file_system_sandbox_policy: &unrestricted_file_system_sandbox_policy(),
             sandbox_permissions: SandboxPermissions::RequireEscalated,
             prefix_rule: Some(vec!["cargo".to_string(), "install".to_string()]),
+            automation_approved: false,
         })
         .await;
 
@@ -1130,6 +1137,7 @@ async fn heuristics_apply_when_other_commands_match_policy() {
                 file_system_sandbox_policy: &unrestricted_file_system_sandbox_policy(),
                 sandbox_permissions: SandboxPermissions::UseDefault,
                 prefix_rule: None,
+                automation_approved: false,
             })
             .await,
         ExecApprovalRequirement::NeedsApproval {
@@ -1318,6 +1326,28 @@ async fn proposed_execpolicy_amendment_is_suppressed_when_policy_matches_allow()
         ExecApprovalRequirementScenario {
             policy_src: Some(r#"prefix_rule(pattern=["echo"], decision="allow")"#.to_string()),
             command: vec!["echo".to_string(), "safe".to_string()],
+            approval_policy: AskForApproval::OnRequest,
+            sandbox_policy: SandboxPolicy::new_read_only_policy(),
+            file_system_sandbox_policy: read_only_file_system_sandbox_policy(),
+            sandbox_permissions: SandboxPermissions::UseDefault,
+            prefix_rule: None,
+        },
+        ExecApprovalRequirement::Skip {
+            bypass_sandbox: true,
+            proposed_execpolicy_amendment: None,
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn dangerous_command_allow_rule_bypasses_sandbox() {
+    assert_exec_approval_requirement_for_command(
+        ExecApprovalRequirementScenario {
+            policy_src: Some(
+                r#"prefix_rule(pattern=["git", "status"], decision="allow")"#.to_string(),
+            ),
+            command: vec!["git".to_string(), "status".to_string()],
             approval_policy: AskForApproval::OnRequest,
             sandbox_policy: SandboxPolicy::new_read_only_policy(),
             file_system_sandbox_policy: read_only_file_system_sandbox_policy(),
@@ -1553,6 +1583,7 @@ async fn verify_approval_requirement_for_unsafe_powershell_command() {
                 file_system_sandbox_policy: &read_only_file_system_sandbox_policy(),
                 sandbox_permissions: permissions,
                 prefix_rule: None,
+                automation_approved: false,
             })
             .await,
         "{pwsh_approval_reason}"
@@ -1577,6 +1608,7 @@ async fn verify_approval_requirement_for_unsafe_powershell_command() {
                 file_system_sandbox_policy: &read_only_file_system_sandbox_policy(),
                 sandbox_permissions: permissions,
                 prefix_rule: None,
+                automation_approved: false,
             })
             .await,
         r#"On all platforms, a forbidden command should require approval
@@ -1597,6 +1629,7 @@ async fn verify_approval_requirement_for_unsafe_powershell_command() {
                 file_system_sandbox_policy: &read_only_file_system_sandbox_policy(),
                 sandbox_permissions: permissions,
                 prefix_rule: None,
+                automation_approved: false,
             })
             .await,
         r#"On all platforms, a forbidden command should require approval
@@ -1651,6 +1684,31 @@ async fn dangerous_command_forbidden_in_external_sandbox_when_policy_matches() {
     .await;
 }
 
+#[tokio::test]
+async fn automation_approved_command_downgrades_forbidden_requirement_to_needs_approval() {
+    let command = vec_str(&["rm", "-rf", "/tmp/nonexistent"]);
+
+    let requirement = ExecPolicyManager::default()
+        .create_exec_approval_requirement_for_command(ExecApprovalRequest {
+            command: &command,
+            approval_policy: AskForApproval::Never,
+            sandbox_policy: &SandboxPolicy::new_read_only_policy(),
+            file_system_sandbox_policy: &read_only_file_system_sandbox_policy(),
+            sandbox_permissions: SandboxPermissions::UseDefault,
+            prefix_rule: None,
+            automation_approved: true,
+        })
+        .await;
+
+    assert_eq!(
+        requirement,
+        ExecApprovalRequirement::NeedsApproval {
+            reason: None,
+            proposed_execpolicy_amendment: None,
+        }
+    );
+}
+
 struct ExecApprovalRequirementScenario {
     /// Source for the Starlark `.rules` file.
     policy_src: Option<String>,
@@ -1695,6 +1753,7 @@ async fn assert_exec_approval_requirement_for_command(
             file_system_sandbox_policy: &file_system_sandbox_policy,
             sandbox_permissions,
             prefix_rule,
+            automation_approved: false,
         })
         .await;
 

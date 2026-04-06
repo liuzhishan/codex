@@ -118,6 +118,7 @@ impl ToolOrchestrator {
 
         // 1) Approval
         let mut already_approved = false;
+        let automation_approved = tool.automation_approved(req, turn_ctx);
 
         let requirement = tool.exec_approval_requirement(req).unwrap_or_else(|| {
             default_exec_approval_requirement(approval_policy, &turn_ctx.file_system_sandbox_policy)
@@ -250,7 +251,7 @@ impl ToolOrchestrator {
                 // Under `Never` or `OnRequest`, do not retry without sandbox;
                 // surface a concise sandbox denial that preserves the
                 // original output.
-                if !tool.wants_no_sandbox_approval(approval_policy) {
+                if !tool.wants_no_sandbox_approval(approval_policy) && !automation_approved {
                     let allow_on_request_network_prompt =
                         matches!(approval_policy, AskForApproval::OnRequest)
                             && network_approval_context.is_some()
@@ -279,8 +280,8 @@ impl ToolOrchestrator {
                     };
 
                 // Ask for approval before retrying with the escalated sandbox.
-                let bypass_retry_approval = tool
-                    .should_bypass_approval(approval_policy, already_approved)
+                let bypass_retry_approval = (automation_approved
+                    || tool.should_bypass_approval(approval_policy, already_approved))
                     && network_approval_context.is_none();
                 if !bypass_retry_approval {
                     let approval_ctx = ApprovalCtx {

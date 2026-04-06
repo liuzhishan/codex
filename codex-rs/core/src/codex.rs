@@ -16,6 +16,7 @@ use crate::apps::render_apps_section;
 use crate::commit_attribution::commit_message_trailer_instruction;
 use crate::compact;
 use crate::compact::InitialContextInjection;
+use crate::compact::run_compact_failure_recovery;
 use crate::compact::run_inline_auto_compact_task;
 use crate::compact::should_use_remote_compact_task;
 use crate::compact_remote::run_inline_remote_auto_compact_task;
@@ -4167,7 +4168,6 @@ impl Session {
     }
 
     /// Queue response items to be injected into the next active turn created for this session.
-    #[cfg(test)]
     pub(crate) async fn queue_response_items_for_next_turn(&self, items: Vec<ResponseInputItem>) {
         if items.is_empty() {
             return;
@@ -6306,20 +6306,34 @@ async fn run_auto_compact(
     turn_context: &Arc<TurnContext>,
     initial_context_injection: InitialContextInjection,
 ) -> CodexResult<()> {
-    if should_use_remote_compact_task(&turn_context.provider) {
+    let result = if should_use_remote_compact_task(&turn_context.provider) {
         run_inline_remote_auto_compact_task(
             Arc::clone(sess),
             Arc::clone(turn_context),
             initial_context_injection,
         )
-        .await?;
+        .await
     } else {
         run_inline_auto_compact_task(
             Arc::clone(sess),
             Arc::clone(turn_context),
             initial_context_injection,
         )
-        .await?;
+        .await
+    };
+
+    match result {
+        Ok(()) => {}
+        Err(err) if turn_context.config.automation.compact_failure_recovery => {
+            run_compact_failure_recovery(
+                Arc::clone(sess),
+                Arc::clone(turn_context),
+                initial_context_injection,
+                &err,
+            )
+            .await?;
+        }
+        Err(err) => return Err(err),
     }
     Ok(())
 }

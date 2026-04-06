@@ -502,6 +502,11 @@ impl ShellHandler {
                     effective_additional_permissions.sandbox_permissions
                 },
                 prefix_rule,
+                automation_approved: turn
+                    .config
+                    .automation
+                    .exec_approval
+                    .matches_command(&exec_params.command),
             })
             .await;
 

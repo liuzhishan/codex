@@ -673,6 +673,12 @@ impl UnifiedExecProcessManager {
                     request.sandbox_permissions
                 },
                 prefix_rule: request.prefix_rule.clone(),
+                automation_approved: context
+                    .turn
+                    .config
+                    .automation
+                    .exec_approval
+                    .matches_command(&request.command),
             })
             .await;
         let req = UnifiedExecToolRequest {

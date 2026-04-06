@@ -190,6 +190,87 @@ consolidation_model = "gpt-5"
 }
 
 #[test]
+fn config_toml_deserializes_automation_settings() {
+    let cfg: ConfigToml = toml::from_str(
+        r#"
+[automation]
+auto_continue = true
+compact_failure_recovery = true
+
+[automation.exec_approval]
+allow_prefixes = ["git status", "cargo test -p codex-core"]
+"#,
+    )
+    .expect("TOML deserialization should succeed");
+
+    assert!(cfg.automation.auto_continue);
+    assert!(cfg.automation.compact_failure_recovery);
+    assert_eq!(
+        cfg.automation.exec_approval.allow_prefixes,
+        vec![
+            "git status".to_string(),
+            "cargo test -p codex-core".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn load_config_preserves_automation_settings() -> std::io::Result<()> {
+    let codex_home = tempdir()?;
+    let config = Config::load_from_base_config_with_overrides(
+        ConfigToml {
+            automation: AutomationToml {
+                auto_continue: true,
+                compact_failure_recovery: true,
+                exec_approval: AutomationExecApprovalToml {
+                    allow_prefixes: vec!["git status".to_string()],
+                },
+            },
+            ..Default::default()
+        },
+        ConfigOverrides::default(),
+        codex_home.path().to_path_buf(),
+    )?;
+
+    assert!(config.automation.auto_continue);
+    assert!(config.automation.compact_failure_recovery);
+    assert_eq!(
+        config.automation.exec_approval.allow_prefixes,
+        vec![vec!["git".to_string(), "status".to_string()]]
+    );
+    Ok(())
+}
+
+#[test]
+fn load_config_ignores_invalid_automation_allow_prefixes_with_warning() -> std::io::Result<()> {
+    let codex_home = tempdir()?;
+    let config = Config::load_from_base_config_with_overrides(
+        ConfigToml {
+            automation: AutomationToml {
+                exec_approval: AutomationExecApprovalToml {
+                    allow_prefixes: vec!["git status".to_string(), "\"unterminated".to_string()],
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ConfigOverrides::default(),
+        codex_home.path().to_path_buf(),
+    )?;
+
+    assert_eq!(
+        config.automation.exec_approval.allow_prefixes,
+        vec![vec!["git".to_string(), "status".to_string()]]
+    );
+    assert_eq!(
+        config.startup_warnings,
+        vec!["Ignoring invalid automation.exec_approval.allow_prefixes entry: \"\\\"unterminated\""
+            .to_string()]
+    );
+    Ok(())
+}
+
+#[test]
 fn parses_bundled_skills_config() {
     let cfg: ConfigToml = toml::from_str(
         r#"
@@ -4440,6 +4521,7 @@ fn test_precedence_fixture_with_o3_profile() -> std::io::Result<()> {
                 windows_sandbox_mode: None,
                 windows_sandbox_private_desktop: true,
             },
+            automation: Automation::default(),
             approvals_reviewer: ApprovalsReviewer::User,
             enforce_residency: Constrained::allow_any(/*initial_value*/ None),
             user_instructions: None,
@@ -4585,6 +4667,7 @@ fn test_precedence_fixture_with_gpt3_profile() -> std::io::Result<()> {
             windows_sandbox_mode: None,
             windows_sandbox_private_desktop: true,
         },
+        automation: Automation::default(),
         approvals_reviewer: ApprovalsReviewer::User,
         enforce_residency: Constrained::allow_any(/*initial_value*/ None),
         user_instructions: None,
@@ -4728,6 +4811,7 @@ fn test_precedence_fixture_with_zdr_profile() -> std::io::Result<()> {
             windows_sandbox_mode: None,
             windows_sandbox_private_desktop: true,
         },
+        automation: Automation::default(),
         approvals_reviewer: ApprovalsReviewer::User,
         enforce_residency: Constrained::allow_any(/*initial_value*/ None),
         user_instructions: None,
@@ -4857,6 +4941,7 @@ fn test_precedence_fixture_with_gpt5_profile() -> std::io::Result<()> {
             windows_sandbox_mode: None,
             windows_sandbox_private_desktop: true,
         },
+        automation: Automation::default(),
         approvals_reviewer: ApprovalsReviewer::User,
         enforce_residency: Constrained::allow_any(/*initial_value*/ None),
         user_instructions: None,

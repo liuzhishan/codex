@@ -4832,6 +4832,58 @@ async fn queued_response_items_for_next_turn_move_into_next_active_turn() {
 }
 
 #[tokio::test]
+async fn on_task_finished_queues_continue_turn_when_automation_is_enabled() {
+    let (sess, mut tc, rx) = make_session_and_context_with_rx().await;
+    {
+        let turn_context = Arc::get_mut(&mut tc).expect("single turn context ref");
+        let config = Arc::make_mut(&mut turn_context.config);
+        config.automation.auto_continue = true;
+    }
+    let input = vec![UserInput::Text {
+        text: "hello".to_string(),
+        text_elements: Vec::new(),
+    }];
+    sess.spawn_task(
+        Arc::clone(&tc),
+        input,
+        NeverEndingTask {
+            kind: TaskKind::Regular,
+            listen_to_cancellation_token: false,
+        },
+    )
+    .await;
+
+    while rx.try_recv().is_ok() {}
+
+    sess.on_task_finished(
+        Arc::clone(&tc),
+        Some(
+            "This iteration is complete. The current weakest asset is SOL 7.39%.".to_string(),
+        ),
+    )
+    .await;
+
+    loop {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .expect("expected automation follow-up events")
+            .expect("channel open");
+        if matches!(
+            event.msg,
+            EventMsg::ItemStarted(ItemStartedEvent {
+                item: TurnItem::UserMessage(UserMessageItem { content, .. }),
+                ..
+            }) if content == vec![UserInput::Text {
+                text: "ok, continue".to_string(),
+                text_elements: Vec::new(),
+            }]
+        ) {
+            break;
+        }
+    }
+}
+
+#[tokio::test]
 async fn queue_only_mailbox_mail_waits_for_next_turn_after_answer_boundary() {
     let (sess, tc, _rx) = make_session_and_context_with_rx().await;
     let communication = InterAgentCommunication::new(

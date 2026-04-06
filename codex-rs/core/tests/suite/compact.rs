@@ -3306,6 +3306,224 @@ async fn snapshot_request_shape_pre_turn_compaction_context_window_exceeded() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pre_turn_compaction_context_window_failure_recovers_when_automation_enabled() {
+    skip_if_no_network!();
+
+    let server = start_mock_server().await;
+
+    let first_turn = sse(vec![
+        ev_assistant_message("m1", FIRST_REPLY),
+        ev_completed_with_tokens("r1", /*total_tokens*/ 500),
+    ]);
+    let compact_failed = sse_failed(
+        "compact-failed",
+        "context_length_exceeded",
+        "Your input exceeds the context window of this model. Please adjust your input and try again.",
+    );
+    let follow_up_turn = sse(vec![
+        ev_assistant_message("m2", FINAL_REPLY),
+        ev_completed_with_tokens("r2", /*total_tokens*/ 120),
+    ]);
+    let request_log =
+        mount_sse_sequence(&server, vec![first_turn, compact_failed, follow_up_turn]).await;
+
+    let mut model_provider = non_openai_model_provider(&server);
+    model_provider.stream_max_retries = Some(0);
+    let codex = test_codex()
+        .with_config(move |config| {
+            config.model_provider = model_provider;
+            set_test_compact_prompt(config);
+            config.model_auto_compact_token_limit = Some(200);
+            config.automation.compact_failure_recovery = true;
+        })
+        .build(&server)
+        .await
+        .expect("build codex")
+        .codex;
+
+    codex
+        .submit(Op::UserInput {
+            items: vec![UserInput::Text {
+                text: "USER_ONE".to_string(),
+                text_elements: Vec::new(),
+            }],
+            final_output_json_schema: None,
+        })
+        .await
+        .expect("submit first user");
+    wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+
+    codex
+        .submit(Op::UserInput {
+            items: vec![UserInput::Text {
+                text: "USER_TWO".to_string(),
+                text_elements: Vec::new(),
+            }],
+            final_output_json_schema: None,
+        })
+        .await
+        .expect("submit second user");
+
+    let mut saw_warning = false;
+    let mut saw_error = None;
+    loop {
+        let event = codex.next_event().await.expect("event");
+        match event.msg {
+            EventMsg::Warning(warning)
+                if warning.message.contains(
+                    "Automatic compaction failed, so Codex reduced context using fallback recovery",
+                ) =>
+            {
+                saw_warning = true;
+            }
+            EventMsg::Error(err) => {
+                saw_error = Some(err.message);
+            }
+            EventMsg::TurnComplete(_) => break,
+            _ => {}
+        }
+    }
+
+    assert!(saw_warning, "expected fallback recovery warning");
+    assert_eq!(
+        saw_error, None,
+        "did not expect a terminal error after recovery"
+    );
+
+    let requests = request_log.requests();
+    assert_eq!(
+        requests.len(),
+        3,
+        "expected first turn, failed compact, and recovered follow-up request"
+    );
+    let follow_up_body = requests[2].body_json().to_string();
+    assert!(
+        follow_up_body.contains("USER_TWO"),
+        "expected recovered follow-up request to keep incoming user text"
+    );
+    assert!(
+        follow_up_body.contains("Emergency context recovery was used"),
+        "expected recovered follow-up request to include the fallback recovery summary"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pre_turn_remote_compaction_stream_failure_recovers_when_automation_enabled() {
+    skip_if_no_network!();
+
+    let server = start_mock_server().await;
+
+    let first_turn = sse(vec![
+        ev_assistant_message("m1", FIRST_REPLY),
+        ev_completed_with_tokens("r1", /*total_tokens*/ 500),
+    ]);
+    let follow_up_turn = sse(vec![
+        ev_assistant_message("m2", FINAL_REPLY),
+        ev_completed_with_tokens("r2", /*total_tokens*/ 120),
+    ]);
+    let request_log = mount_sse_sequence(&server, vec![first_turn, follow_up_turn]).await;
+
+    let incomplete_remote_compact = sse(vec![
+        core_test_support::responses::ev_response_created("resp_incomplete"),
+        serde_json::json!({
+            "type": "response.incomplete",
+            "response": {
+                "id": "resp_incomplete",
+                "object": "response",
+                "status": "incomplete",
+                "error": null,
+                "incomplete_details": {
+                    "reason": "content_filter"
+                }
+            }
+        }),
+    ]);
+    core_test_support::responses::mount_response_once(
+        &server,
+        sse_response(incomplete_remote_compact),
+    )
+    .await;
+
+    let codex = test_codex()
+        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_config(move |config| {
+            set_test_compact_prompt(config);
+            config.model_auto_compact_token_limit = Some(200);
+            config.automation.compact_failure_recovery = true;
+        })
+        .build(&server)
+        .await
+        .expect("build codex")
+        .codex;
+
+    codex
+        .submit(Op::UserInput {
+            items: vec![UserInput::Text {
+                text: "USER_ONE".to_string(),
+                text_elements: Vec::new(),
+            }],
+            final_output_json_schema: None,
+        })
+        .await
+        .expect("submit first user");
+    wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+
+    codex
+        .submit(Op::UserInput {
+            items: vec![UserInput::Text {
+                text: "USER_TWO".to_string(),
+                text_elements: Vec::new(),
+            }],
+            final_output_json_schema: None,
+        })
+        .await
+        .expect("submit second user");
+
+    let mut saw_warning = false;
+    let mut saw_error = None;
+    loop {
+        let event = codex.next_event().await.expect("event");
+        match event.msg {
+            EventMsg::Warning(warning)
+                if warning.message.contains(
+                    "Automatic compaction failed, so Codex reduced context using fallback recovery",
+                ) =>
+            {
+                saw_warning = true;
+            }
+            EventMsg::Error(err) => {
+                saw_error = Some(err.message);
+            }
+            EventMsg::TurnComplete(_) => break,
+            _ => {}
+        }
+    }
+
+    assert!(saw_warning, "expected fallback recovery warning");
+    assert!(
+        saw_error.is_none(),
+        "did not expect terminal error event, got {saw_error:?}"
+    );
+
+    let requests = request_log.requests();
+    assert_eq!(
+        requests.len(),
+        2,
+        "expected first turn and recovered follow-up turn"
+    );
+    let follow_up_request = &requests[1];
+    let follow_up_body = follow_up_request.body_json().to_string();
+    assert!(
+        follow_up_body.contains("USER_TWO"),
+        "expected recovered follow-up request to include latest user message"
+    );
+    assert!(
+        follow_up_body.contains("Emergency context recovery was used"),
+        "expected recovered follow-up request to carry fallback recovery summary"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn snapshot_request_shape_manual_compact_without_previous_user_messages() {
     skip_if_no_network!();
 

@@ -67,6 +67,61 @@ pub(crate) async fn run_inline_auto_compact_task(
     Ok(())
 }
 
+pub(crate) async fn run_compact_failure_recovery(
+    sess: Arc<Session>,
+    turn_context: Arc<TurnContext>,
+    initial_context_injection: InitialContextInjection,
+    cause: &CodexErr,
+) -> CodexResult<()> {
+    let history_snapshot = sess.clone_history().await;
+    let history_items = history_snapshot.raw_items();
+    let last_assistant_message = get_last_assistant_message_from_turn(history_items)
+        .unwrap_or_else(|| "No assistant summary was available.".to_string());
+    let summary_text = format!(
+        "{SUMMARY_PREFIX}\nEmergency context recovery was used because automatic compaction failed ({cause}). Continue the current task from workspace state.\n\nLast assistant state:\n{last_assistant_message}"
+    );
+    let user_messages = collect_user_messages(history_items);
+    let recent_user_messages = user_messages
+        .into_iter()
+        .rev()
+        .take(3)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>();
+
+    let mut new_history = build_compacted_history(Vec::new(), &recent_user_messages, &summary_text);
+    if matches!(
+        initial_context_injection,
+        InitialContextInjection::BeforeLastUserMessage
+    ) {
+        let initial_context = sess.build_initial_context(turn_context.as_ref()).await;
+        new_history =
+            insert_initial_context_before_last_real_user_or_summary(new_history, initial_context);
+    }
+    let reference_context_item = match initial_context_injection {
+        InitialContextInjection::DoNotInject => None,
+        InitialContextInjection::BeforeLastUserMessage => Some(turn_context.to_turn_context_item()),
+    };
+    let compacted_item = CompactedItem {
+        message: summary_text.clone(),
+        replacement_history: Some(new_history.clone()),
+    };
+    sess.replace_compacted_history(new_history, reference_context_item, compacted_item)
+        .await;
+    sess.recompute_token_usage(&turn_context).await;
+    sess.send_event(
+        turn_context.as_ref(),
+        EventMsg::Warning(WarningEvent {
+            message:
+                "Automatic compaction failed, so Codex reduced context using fallback recovery and continued."
+                    .to_string(),
+        }),
+    )
+    .await;
+    Ok(())
+}
+
 pub(crate) async fn run_compact_task(
     sess: Arc<Session>,
     turn_context: Arc<TurnContext>,

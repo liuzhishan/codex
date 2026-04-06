@@ -282,6 +282,10 @@ pub(crate) trait Approvable<Req> {
         req: &'a Req,
         ctx: ApprovalCtx<'a>,
     ) -> BoxFuture<'a, ReviewDecision>;
+
+    fn automation_approved(&self, _req: &Req, _turn: &TurnContext) -> bool {
+        false
+    }
 }
 
 pub(crate) trait Sandboxable {

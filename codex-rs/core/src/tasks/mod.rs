@@ -40,6 +40,7 @@ use codex_otel::metrics::names::TURN_TOOL_CALL_METRIC;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::protocol::BackgroundEventEvent;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::RolloutItem;
 use codex_protocol::protocol::TokenUsage;
@@ -513,9 +514,30 @@ impl Session {
         }
         let event = EventMsg::TurnComplete(TurnCompleteEvent {
             turn_id: turn_context.sub_id.clone(),
-            last_agent_message,
+            last_agent_message: last_agent_message.clone(),
         });
         self.send_event(turn_context.as_ref(), event).await;
+
+        if should_clear_active_turn
+            && turn_context.config.automation.auto_continue
+            && !self.has_queued_response_items_for_next_turn().await
+            && !self.has_trigger_turn_mailbox_items().await
+        {
+            self.queue_response_items_for_next_turn(vec![ResponseInputItem::Message {
+                role: "user".to_string(),
+                content: vec![ContentItem::InputText {
+                    text: "ok, continue".to_string(),
+                }],
+            }])
+            .await;
+            self.send_event(
+                turn_context.as_ref(),
+                EventMsg::BackgroundEvent(BackgroundEventEvent {
+                    message: "Automation queued a continue turn.".to_string(),
+                }),
+            )
+            .await;
+        }
 
         if should_clear_active_turn {
             let session = Arc::clone(self);

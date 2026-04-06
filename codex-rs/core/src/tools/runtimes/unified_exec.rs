@@ -4,6 +4,7 @@ Runtime: unified exec
 Handles approval + sandbox orchestration for unified exec requests, delegating to
 the process manager to spawn PTYs once an ExecRequest is prepared.
 */
+use crate::codex::TurnContext;
 use crate::command_canonicalization::canonicalize_command_for_approval;
 use crate::exec::ExecCapturePolicy;
 use crate::exec::ExecExpiration;
@@ -120,6 +121,12 @@ impl Approvable<UnifiedExecRequest> for UnifiedExecRuntime<'_> {
         req: &'b UnifiedExecRequest,
         ctx: ApprovalCtx<'b>,
     ) -> BoxFuture<'b, ReviewDecision> {
+        let auto_approved = ctx
+            .turn
+            .config
+            .automation
+            .exec_approval
+            .matches_command(&canonicalize_command_for_approval(&req.command));
         let keys = self.approval_keys(req);
         let session = ctx.session;
         let turn = ctx.turn;
@@ -129,6 +136,9 @@ impl Approvable<UnifiedExecRequest> for UnifiedExecRuntime<'_> {
         let retry_reason = ctx.retry_reason.clone();
         let reason = retry_reason.clone().or_else(|| req.justification.clone());
         Box::pin(async move {
+            if auto_approved {
+                return ReviewDecision::ApprovedForSession;
+            }
             if routes_approval_to_guardian(turn) {
                 return review_approval_request(
                     session,
@@ -174,6 +184,13 @@ impl Approvable<UnifiedExecRequest> for UnifiedExecRuntime<'_> {
         req: &UnifiedExecRequest,
     ) -> Option<ExecApprovalRequirement> {
         Some(req.exec_approval_requirement.clone())
+    }
+
+    fn automation_approved(&self, req: &UnifiedExecRequest, turn: &TurnContext) -> bool {
+        turn.config
+            .automation
+            .exec_approval
+            .matches_command(&canonicalize_command_for_approval(&req.command))
     }
 
     fn sandbox_mode_for_first_attempt(&self, req: &UnifiedExecRequest) -> SandboxOverride {

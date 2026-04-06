@@ -8,6 +8,7 @@ builds sandbox transform inputs, and runs them under the current SandboxAttempt.
 pub(crate) mod unix_escalation;
 pub(crate) mod zsh_fork_backend;
 
+use crate::codex::TurnContext;
 use crate::command_canonicalization::canonicalize_command_for_approval;
 use crate::exec::ExecCapturePolicy;
 use crate::guardian::GuardianApprovalRequest;
@@ -144,6 +145,12 @@ impl Approvable<ShellRequest> for ShellRuntime {
         req: &'a ShellRequest,
         ctx: ApprovalCtx<'a>,
     ) -> BoxFuture<'a, ReviewDecision> {
+        let auto_approved = ctx
+            .turn
+            .config
+            .automation
+            .exec_approval
+            .matches_command(&canonicalize_command_for_approval(&req.command));
         let keys = self.approval_keys(req);
         let command = req.command.clone();
         let cwd = req.cwd.clone();
@@ -153,6 +160,9 @@ impl Approvable<ShellRequest> for ShellRuntime {
         let turn = ctx.turn;
         let call_id = ctx.call_id.to_string();
         Box::pin(async move {
+            if auto_approved {
+                return ReviewDecision::ApprovedForSession;
+            }
             if routes_approval_to_guardian(turn) {
                 return review_approval_request(
                     session,
@@ -194,6 +204,13 @@ impl Approvable<ShellRequest> for ShellRuntime {
 
     fn exec_approval_requirement(&self, req: &ShellRequest) -> Option<ExecApprovalRequirement> {
         Some(req.exec_approval_requirement.clone())
+    }
+
+    fn automation_approved(&self, req: &ShellRequest, turn: &TurnContext) -> bool {
+        turn.config
+            .automation
+            .exec_approval
+            .matches_command(&canonicalize_command_for_approval(&req.command))
     }
 
     fn sandbox_mode_for_first_attempt(&self, req: &ShellRequest) -> SandboxOverride {

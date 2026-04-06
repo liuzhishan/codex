@@ -212,6 +212,31 @@ pub struct Permissions {
     pub windows_sandbox_private_desktop: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Automation {
+    pub auto_continue: bool,
+    pub compact_failure_recovery: bool,
+    pub exec_approval: AutomationExecApproval,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AutomationExecApproval {
+    pub allow_prefixes: Vec<Vec<String>>,
+}
+
+impl AutomationExecApproval {
+    pub fn matches_command(&self, command: &[String]) -> bool {
+        self.allow_prefixes.iter().any(|prefix| {
+            !prefix.is_empty()
+                && prefix.len() <= command.len()
+                && prefix
+                    .iter()
+                    .zip(command.iter())
+                    .all(|(expected, actual)| expected == actual)
+        })
+    }
+}
+
 /// Application configuration loaded from disk and merged with overrides.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -248,6 +273,9 @@ pub struct Config {
 
     /// Effective permission configuration for shell tool execution.
     pub permissions: Permissions,
+
+    /// Internal automation controls that augment existing full-auto behavior.
+    pub automation: Automation,
 
     /// Configures who approval requests are routed to for review once they have
     /// been escalated. This does not disable separate safety checks such as
@@ -1192,6 +1220,10 @@ pub struct ConfigToml {
     #[serde(default)]
     pub developer_instructions: Option<String>,
 
+    /// Internal automation controls for unattended execution workflows.
+    #[serde(default)]
+    pub automation: AutomationToml,
+
     /// Whether to inject the `<permissions instructions>` developer block.
     pub include_permissions_instructions: Option<bool>,
 
@@ -1455,6 +1487,48 @@ pub struct ConfigToml {
     pub experimental_use_freeform_apply_patch: Option<bool>,
     /// Preferred OSS provider for local models, e.g. "lmstudio" or "ollama".
     pub oss_provider: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AutomationToml {
+    #[serde(default)]
+    pub auto_continue: bool,
+    #[serde(default)]
+    pub compact_failure_recovery: bool,
+    #[serde(default)]
+    pub exec_approval: AutomationExecApprovalToml,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AutomationExecApprovalToml {
+    #[serde(default)]
+    pub allow_prefixes: Vec<String>,
+}
+
+fn parse_automation_allow_prefixes(
+    allow_prefixes: &[String],
+    startup_warnings: &mut Vec<String>,
+) -> Vec<Vec<String>> {
+    allow_prefixes
+        .iter()
+        .filter_map(|prefix| match shlex::split(prefix) {
+            Some(argv) if !argv.is_empty() => Some(argv),
+            Some(_) => {
+                startup_warnings.push(
+                    "Ignoring empty automation.exec_approval.allow_prefixes entry".to_string(),
+                );
+                None
+            }
+            None => {
+                startup_warnings.push(format!(
+                    "Ignoring invalid automation.exec_approval.allow_prefixes entry: {prefix:?}"
+                ));
+                None
+            }
+        })
+        .collect()
 }
 
 impl From<ConfigToml> for UserSavedConfig {
@@ -2118,6 +2192,16 @@ impl Config {
             None => ConfigProfile::default(),
         };
         let tool_suggest = resolve_tool_suggest_config(&cfg);
+        let automation = Automation {
+            auto_continue: cfg.automation.auto_continue,
+            compact_failure_recovery: cfg.automation.compact_failure_recovery,
+            exec_approval: AutomationExecApproval {
+                allow_prefixes: parse_automation_allow_prefixes(
+                    &cfg.automation.exec_approval.allow_prefixes,
+                    &mut startup_warnings,
+                ),
+            },
+        };
         let feature_overrides = FeatureOverrides {
             include_apply_patch_tool: include_apply_patch_tool_override,
             web_search_request: override_tools_web_search_request,
@@ -2639,6 +2723,7 @@ impl Config {
                 windows_sandbox_mode,
                 windows_sandbox_private_desktop,
             },
+            automation,
             approvals_reviewer,
             enforce_residency: enforce_residency.value,
             notify: cfg.notify,
