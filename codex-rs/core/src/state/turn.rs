@@ -19,6 +19,7 @@ use tokio::sync::oneshot;
 
 use crate::codex::TurnContext;
 use crate::tasks::AnySessionTask;
+use codex_protocol::approvals::ExecPolicyAmendment;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::TokenUsage;
@@ -93,10 +94,15 @@ impl ActiveTurn {
     }
 }
 
+pub(crate) struct PendingApproval {
+    pub(crate) tx: oneshot::Sender<ReviewDecision>,
+    pub(crate) proposed_execpolicy_amendment: Option<ExecPolicyAmendment>,
+}
+
 /// Mutable state for a single turn.
 #[derive(Default)]
 pub(crate) struct TurnState {
-    pending_approvals: HashMap<String, oneshot::Sender<ReviewDecision>>,
+    pending_approvals: HashMap<String, PendingApproval>,
     pending_request_permissions: HashMap<String, oneshot::Sender<RequestPermissionsResponse>>,
     pending_user_input: HashMap<String, oneshot::Sender<RequestUserInputResponse>>,
     pending_elicitations: HashMap<(String, RequestId), oneshot::Sender<ElicitationResponse>>,
@@ -112,15 +118,21 @@ impl TurnState {
     pub(crate) fn insert_pending_approval(
         &mut self,
         key: String,
-        tx: oneshot::Sender<ReviewDecision>,
-    ) -> Option<oneshot::Sender<ReviewDecision>> {
-        self.pending_approvals.insert(key, tx)
+        pending: PendingApproval,
+    ) -> Option<PendingApproval> {
+        self.pending_approvals.insert(key, pending)
     }
 
-    pub(crate) fn remove_pending_approval(
-        &mut self,
+    pub(crate) fn pending_approval_execpolicy_amendment(
+        &self,
         key: &str,
-    ) -> Option<oneshot::Sender<ReviewDecision>> {
+    ) -> Option<ExecPolicyAmendment> {
+        self.pending_approvals
+            .get(key)
+            .and_then(|pending| pending.proposed_execpolicy_amendment.clone())
+    }
+
+    pub(crate) fn remove_pending_approval(&mut self, key: &str) -> Option<PendingApproval> {
         self.pending_approvals.remove(key)
     }
 

@@ -25,7 +25,7 @@ The Rust implementation is now the maintained Codex CLI and serves as the defaul
 ### Config
 
 Codex supports a rich set of configuration options. Note that the Rust CLI uses `config.toml` instead of `config.json`. See [`docs/config.md`](../docs/config.md) for details.
-The `automation` section can augment existing `--full-auto` behavior with internal auto-continue, compact-failure recovery, and allowlisted command-approval automation. `automation.exec_approval.allow_prefixes` uses shell-style command prefix strings that are split into argv during config load.
+The `automation` section can augment existing `--full-auto` behavior with internal auto-continue, compact-failure recovery, and allowlisted command-approval automation. `automation.exec_approval.allow_prefixes` uses shell-style command prefix strings that are split into argv during config load, and `automation.exec_approval.learn_approved_prefixes = true` can automatically persist safe proposed command prefixes after you approve them.
 
 ### Model Context Protocol Support
 

@@ -198,6 +198,7 @@ auto_continue = true
 compact_failure_recovery = true
 
 [automation.exec_approval]
+learn_approved_prefixes = true
 allow_prefixes = ["git status", "cargo test -p codex-core"]
 "#,
     )
@@ -205,6 +206,7 @@ allow_prefixes = ["git status", "cargo test -p codex-core"]
 
     assert!(cfg.automation.auto_continue);
     assert!(cfg.automation.compact_failure_recovery);
+    assert!(cfg.automation.exec_approval.learn_approved_prefixes);
     assert_eq!(
         cfg.automation.exec_approval.allow_prefixes,
         vec![
@@ -223,6 +225,7 @@ fn load_config_preserves_automation_settings() -> std::io::Result<()> {
                 auto_continue: true,
                 compact_failure_recovery: true,
                 exec_approval: AutomationExecApprovalToml {
+                    learn_approved_prefixes: true,
                     allow_prefixes: vec!["git status".to_string()],
                 },
             },
@@ -234,6 +237,7 @@ fn load_config_preserves_automation_settings() -> std::io::Result<()> {
 
     assert!(config.automation.auto_continue);
     assert!(config.automation.compact_failure_recovery);
+    assert!(config.automation.exec_approval.learn_approved_prefixes);
     assert_eq!(
         config.automation.exec_approval.allow_prefixes,
         vec![vec!["git".to_string(), "status".to_string()]]
@@ -248,6 +252,7 @@ fn load_config_ignores_invalid_automation_allow_prefixes_with_warning() -> std::
         ConfigToml {
             automation: AutomationToml {
                 exec_approval: AutomationExecApprovalToml {
+                    learn_approved_prefixes: false,
                     allow_prefixes: vec!["git status".to_string(), "\"unterminated".to_string()],
                 },
                 ..Default::default()
@@ -262,10 +267,13 @@ fn load_config_ignores_invalid_automation_allow_prefixes_with_warning() -> std::
         config.automation.exec_approval.allow_prefixes,
         vec![vec!["git".to_string(), "status".to_string()]]
     );
+    assert!(!config.automation.exec_approval.learn_approved_prefixes);
     assert_eq!(
         config.startup_warnings,
-        vec!["Ignoring invalid automation.exec_approval.allow_prefixes entry: \"\\\"unterminated\""
-            .to_string()]
+        vec![
+            "Ignoring invalid automation.exec_approval.allow_prefixes entry: \"\\\"unterminated\""
+                .to_string()
+        ]
     );
     Ok(())
 }

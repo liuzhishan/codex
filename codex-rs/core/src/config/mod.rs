@@ -221,6 +221,7 @@ pub struct Automation {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutomationExecApproval {
+    pub learn_approved_prefixes: bool,
     pub allow_prefixes: Vec<Vec<String>>,
 }
 
@@ -1504,6 +1505,8 @@ pub struct AutomationToml {
 #[schemars(deny_unknown_fields)]
 pub struct AutomationExecApprovalToml {
     #[serde(default)]
+    pub learn_approved_prefixes: bool,
+    #[serde(default)]
     pub allow_prefixes: Vec<String>,
 }
 
@@ -2196,6 +2199,7 @@ impl Config {
             auto_continue: cfg.automation.auto_continue,
             compact_failure_recovery: cfg.automation.compact_failure_recovery,
             exec_approval: AutomationExecApproval {
+                learn_approved_prefixes: cfg.automation.exec_approval.learn_approved_prefixes,
                 allow_prefixes: parse_automation_allow_prefixes(
                     &cfg.automation.exec_approval.allow_prefixes,
                     &mut startup_warnings,

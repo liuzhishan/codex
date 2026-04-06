@@ -410,6 +410,51 @@ impl Default for ExecPolicyManager {
     }
 }
 
+pub(crate) fn derive_learned_execpolicy_amendment(
+    candidate: &ExecPolicyAmendment,
+) -> Option<ExecPolicyAmendment> {
+    let command = candidate.command();
+    let prefix = match command
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["git", "merge", "--ff-only", ..] => vec!["git", "merge", "--ff-only"],
+        ["git", "worktree", subcommand, ..] if matches!(*subcommand, "add" | "move" | "remove") => {
+            vec!["git", "worktree", *subcommand]
+        }
+        ["git", subcommand, ..]
+            if matches!(
+                *subcommand,
+                "status" | "diff" | "show" | "add" | "commit" | "switch" | "merge"
+            ) =>
+        {
+            vec!["git", *subcommand]
+        }
+        ["cargo", subcommand, ..]
+            if matches!(*subcommand, "check" | "test" | "build" | "fmt" | "run") =>
+        {
+            vec!["cargo", *subcommand]
+        }
+        ["npm", "install", ..] => vec!["npm", "install"],
+        ["npm", "run", script, ..] => vec!["npm", "run", *script],
+        ["pip", "install", ..] => vec!["pip", "install"],
+        ["ps", "aux", ..] => vec!["ps", "aux"],
+        ["pgrep", "-fl", ..] => vec!["pgrep", "-fl"],
+        ["sed", "-n", ..] => vec!["sed", "-n"],
+        ["rg", ..] => vec!["rg"],
+        ["fd", ..] => vec!["fd"],
+        ["ls", ..] => vec!["ls"],
+        ["cat", ..] => vec!["cat"],
+        _ => return None,
+    };
+
+    Some(ExecPolicyAmendment::new(
+        prefix.into_iter().map(str::to_string).collect(),
+    ))
+}
+
 pub async fn check_execpolicy_for_warnings(
     config_stack: &ConfigLayerStack,
 ) -> Result<Option<ExecPolicyError>, ExecPolicyError> {

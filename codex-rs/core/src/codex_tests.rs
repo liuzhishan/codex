@@ -4857,9 +4857,7 @@ async fn on_task_finished_queues_continue_turn_when_automation_is_enabled() {
 
     sess.on_task_finished(
         Arc::clone(&tc),
-        Some(
-            "This iteration is complete. The current weakest asset is SOL 7.39%.".to_string(),
-        ),
+        Some("This iteration is complete. The current weakest asset is SOL 7.39%.".to_string()),
     )
     .await;
 

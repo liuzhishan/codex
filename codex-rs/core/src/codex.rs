@@ -34,6 +34,7 @@ use crate::render_skills_section;
 use crate::rollout::session_index;
 use crate::session_prefix::format_subagent_notification_message;
 use crate::skills_load_input_from_config;
+use crate::state::PendingApproval;
 use crate::stream_events_utils::HandleOutputCtx;
 use crate::stream_events_utils::handle_non_tool_response_item;
 use crate::stream_events_utils::handle_output_item_done;
@@ -3024,7 +3025,13 @@ impl Session {
             match active.as_mut() {
                 Some(at) => {
                     let mut ts = at.turn_state.lock().await;
-                    ts.insert_pending_approval(effective_approval_id.clone(), tx_approve)
+                    ts.insert_pending_approval(
+                        effective_approval_id.clone(),
+                        PendingApproval {
+                            tx: tx_approve,
+                            proposed_execpolicy_amendment: proposed_execpolicy_amendment.clone(),
+                        },
+                    )
                 }
                 None => None,
             }
@@ -3088,7 +3095,13 @@ impl Session {
             match active.as_mut() {
                 Some(at) => {
                     let mut ts = at.turn_state.lock().await;
-                    ts.insert_pending_approval(approval_id.clone(), tx_approve)
+                    ts.insert_pending_approval(
+                        approval_id.clone(),
+                        PendingApproval {
+                            tx: tx_approve,
+                            proposed_execpolicy_amendment: None,
+                        },
+                    )
                 }
                 None => None,
             }
@@ -3385,13 +3398,23 @@ impl Session {
             }
         };
         match entry {
-            Some(tx_approve) => {
-                tx_approve.send(decision).ok();
+            Some(pending_approval) => {
+                pending_approval.tx.send(decision).ok();
             }
             None => {
                 warn!("No pending approval found for call_id: {approval_id}");
             }
         }
+    }
+
+    pub async fn pending_approval_execpolicy_amendment(
+        &self,
+        approval_id: &str,
+    ) -> Option<ExecPolicyAmendment> {
+        let active = self.active_turn.lock().await;
+        let turn = active.as_ref()?;
+        let state = turn.turn_state.lock().await;
+        state.pending_approval_execpolicy_amendment(approval_id)
     }
 
     pub async fn resolve_elicitation(
@@ -4944,10 +4967,28 @@ mod handlers {
         decision: ReviewDecision,
     ) {
         let event_turn_id = turn_id.unwrap_or_else(|| approval_id.clone());
-        if let ReviewDecision::ApprovedExecpolicyAmendment {
-            proposed_execpolicy_amendment,
-        } = &decision
-        {
+        let learned_amendment = match &decision {
+            ReviewDecision::ApprovedExecpolicyAmendment {
+                proposed_execpolicy_amendment,
+            } => Some(proposed_execpolicy_amendment.clone()),
+            ReviewDecision::Approved | ReviewDecision::ApprovedForSession => {
+                let config = sess.get_config().await;
+                if config.automation.exec_approval.learn_approved_prefixes {
+                    sess.pending_approval_execpolicy_amendment(&approval_id)
+                        .await
+                        .and_then(|amendment| {
+                            crate::exec_policy::derive_learned_execpolicy_amendment(&amendment)
+                        })
+                } else {
+                    None
+                }
+            }
+            ReviewDecision::NetworkPolicyAmendment { .. }
+            | ReviewDecision::Denied
+            | ReviewDecision::Abort => None,
+        };
+
+        if let Some(proposed_execpolicy_amendment) = learned_amendment.as_ref() {
             match sess
                 .persist_execpolicy_amendment(proposed_execpolicy_amendment)
                 .await

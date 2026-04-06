@@ -1709,6 +1709,37 @@ async fn automation_approved_command_downgrades_forbidden_requirement_to_needs_a
     );
 }
 
+#[test]
+fn derive_learned_execpolicy_amendment_generalizes_safe_command_families() {
+    let amendment = derive_learned_execpolicy_amendment(&ExecPolicyAmendment::new(vec_str(&[
+        "cargo",
+        "test",
+        "-p",
+        "codex-core",
+    ])));
+
+    assert_eq!(
+        amendment,
+        Some(ExecPolicyAmendment::new(vec_str(&["cargo", "test"])))
+    );
+}
+
+#[test]
+fn derive_learned_execpolicy_amendment_rejects_unlisted_or_dangerous_commands() {
+    assert_eq!(
+        derive_learned_execpolicy_amendment(&ExecPolicyAmendment::new(vec_str(&[
+            "python3", "-c", "print(1)",
+        ]))),
+        None
+    );
+    assert_eq!(
+        derive_learned_execpolicy_amendment(&ExecPolicyAmendment::new(vec_str(&[
+            "touch", "file.txt",
+        ]))),
+        None
+    );
+}
+
 struct ExecApprovalRequirementScenario {
     /// Source for the Starlark `.rules` file.
     policy_src: Option<String>,
